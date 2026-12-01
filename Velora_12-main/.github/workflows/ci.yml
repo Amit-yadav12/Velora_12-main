@@ -1,0 +1,74 @@
+# Velora CI — runs on every push and pull request to main.
+# Verifies: lint (errors fail), typecheck + production build, SQL bundle drift,
+# the demo engine, the server-side integration suite, and the full app/API
+# harness (real App.tsx + real /api handlers under jsdom).
+name: CI
+
+on:
+  push:
+    branches: [main, 'arena/**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Dependency audit (high and critical)
+        run: npm audit --audit-level=high
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck + production build
+        run: npm run build
+
+      - name: SQL bundle in sync with migrations
+        run: npm run sql:check
+
+      - name: Demo engine tests
+        run: npm run verify:demo
+
+      - name: Integration suite (calendar OAuth, email, QR, IST, booking guards)
+        run: npm run verify:integrations
+
+      - name: Launch database and API regressions (isolated PostgreSQL + mocks)
+        run: npm run verify:launch
+
+      - name: Full app + API harness
+        run: npm run verify:app
+
+      - name: Install Chromium for real-browser UX and accessibility checks
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser booking, QR check-in, responsive and axe checks
+        run: npm run verify:browser -- --reporter=list,json
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/browser/playwright-results.json
+
+      - name: Surface browser failure details in the check summary
+        if: failure()
+        run: node scripts/summarize-browser-failures.mjs
+
+      - name: Save browser screenshots and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: velora-browser-evidence
+          path: |
+            test-results/browser/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
